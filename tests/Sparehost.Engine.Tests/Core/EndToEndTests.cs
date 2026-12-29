@@ -149,7 +149,7 @@ public sealed class CommandLineTests
         Assert.Equal("Canonical's server answered 503.", await home.RefusedAsync("create", "bad", "--ubuntu"));
         Assert.Equal("Unknown command: dance. Run sparehost help.", await home.RefusedAsync("dance"));
         Assert.Equal($"“pause” isn't in Sparehost for {(OperatingSystem.IsWindows() ? "Windows" : "Ubuntu")}. Run sparehost help.", await home.RefusedAsync("pause", "half"));
-        Assert.Equal(new AppleKind(GuestOS.IOS).Unavailable(HostInfo.Current), await home.RefusedAsync("create", "i", "--ios"));
+        Assert.Equal(HostInfo.Current.IsArm64 ? Engine.Apple.AppleWords.NeedsIntelOrAmd("iPhone") : Engine.Apple.AppleNotice.NotAgreed, await home.RefusedAsync("create", "i", "--ios"));
         Assert.Equal((0, "sparehost 0.1.0", ""), await home.RunAsync("--version"));
         var help = (await home.RunAsync("--help")).Out;
         Assert.Contains("create NAME --ubuntu", help);

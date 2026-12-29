@@ -10,14 +10,24 @@ namespace Sparehost.Engine;
 public sealed partial class SetupProgress(string title)
 {
     /// <summary>For a request: "Ubuntu 26.04 LTS", "Windows 11", "Android 14"; just the system's name when no version was asked for.</summary>
-    public SetupProgress(CreateRequest request) : this(TitleOf(request)) { }
+    public SetupProgress(CreateRequest request) : this(TitleOf(request)) => asSaid = request.Os is GuestOS.MacOS or GuestOS.IOS;
+
+    /// <summary>macOS and iPhone: the steps are those of the tool that makes the machine, so its lines are shown as they are.</summary>
+    readonly bool asSaid;
 
     public SetupState State { get; private set; } = new("Starting…", null, null, null, false);
     /// <summary>What went wrong, once the setup said so ("sparehost: ..."); shown when its process ends.</summary>
     public string? LastError { get; private set; }
 
     static string TitleOf(CreateRequest request) =>
-        new Machine { Os = request.Os, OsVersion = request.Version }.VersionTitle ?? SystemName.Of(request.Os);
+        new Machine { Os = request.Os, OsVersion = request.Os == GuestOS.MacOS ? MacVersion(request.Version) : request.Version }.VersionTitle ?? SystemName.Of(request.Os);
+
+    /// <summary>A macOS is asked for by the tool's word ("tahoe"); the card says its number, as the made machine will.</summary>
+    static string? MacVersion(string? asked)
+    {
+        try { return Apple.ReimsCtl.Release(asked).Version; }
+        catch (Failure) { return asked; }
+    }
 
     /// <summary>Reads one line; true if anything shown changed.</summary>
     public bool Read(string line)
@@ -27,6 +37,13 @@ public sealed partial class SetupProgress(string title)
         bool Is(string start) => line.StartsWith(start, StringComparison.Ordinal);
 
         if (Is("sparehost: ")) { LastError = line["sparehost: ".Length..]; return false; }
+        else if (asSaid)
+        {
+            // "downloading: 37% of 850 MB, about 2 min left": what happens, and under the bar how far it is.
+            var at = percent is null ? -1 : line.IndexOf(": ", StringComparison.Ordinal);
+            if (line.Length == 0) return false;
+            if (at > 0 && Percent(line[..at]) is null) Show(line[..at], percent, line[(at + 2)..]); else Show(line, percent);
+        }
         else if (Is("Waiting for the other")) Show($"Waiting for the other setup's download of {title}…");
         else if (Is("Downloading "))
         {

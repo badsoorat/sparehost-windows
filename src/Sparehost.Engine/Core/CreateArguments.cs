@@ -1,3 +1,5 @@
+using Sparehost.Engine.Apple;
+
 namespace Sparehost.Engine;
 
 /// <summary>`sparehost create`'s words and what they ask for, both ways: the app writes them, the command line reads them.</summary>
@@ -11,7 +13,8 @@ public static class CreateArguments
         List<string> words = [request.Name, $"--{request.Os.Word()}"];
         void Add(string option, object? value) { if (value?.ToString() is { Length: > 0 } text) words.AddRange([$"--{option}", text]); }
         Add("display-name", request.DisplayName);
-        Add("version", request.Version); Add("device", request.Device);
+        Add("version", request.Version);
+        if (request.LinkedPhone() is { } phone) Add("phone", phone); else Add("device", request.Device);
         Add("iso", request.IsoPath); Add("iso-url", request.IsoUrl);
         Add("cpus", request.Cpus); Add("memory", request.MemoryGiB); Add("disk", request.DiskGiB);
         Add("width", request.Width); Add("height", request.Height);
@@ -23,34 +26,39 @@ public static class CreateArguments
     /// <summary>Reads those words; throws Failure for what doesn't fit this kind of machine or this computer.</summary>
     public static CreateRequest Parse(IReadOnlyList<string> words, HostInfo host)
     {
-        // On a Mac no word means macOS. Here that could never work, so ask instead of answering about Macs.
+        // On a Mac no word means macOS. Here macOS is the odd one out, so ask instead of guessing.
         if (!words.Any(word => word is "--ubuntu" or "--android" or "--windows" or "--ios" or "--macos"))
-            throw new Failure("Say which system the new machine gets: --ubuntu, --windows or --android. (macOS and iOS machines need a Mac.)");
+            throw new Failure("Say which system the new machine gets: --ubuntu, --windows, --android, --macos or --ios.");
         GuestOS os = words.Contains("--ubuntu") ? GuestOS.Ubuntu : words.Contains("--android") ? GuestOS.Android : words.Contains("--windows") ? GuestOS.Windows
             : words.Contains("--ios") ? GuestOS.IOS : GuestOS.MacOS;
-        // Said before anything else is looked at: a Mac's own options would only bring a less useful answer.
-        if (os is GuestOS.IOS or GuestOS.MacOS) throw new Failure(new AppleKind(os).Unavailable(host)!);
+        // Said before anything else is looked at: on such a PC a word about an option would only be a less useful answer.
+        if (os is GuestOS.IOS or GuestOS.MacOS && Kinds.For(os).Unavailable(host) is { } why) throw new Failure(why);
         var given = os switch
         {
             GuestOS.Ubuntu => new Arguments(words, ["ubuntu", "keep-installer"], ["version", "display-name", .. Sizes, .. Screen]),
             GuestOS.Android => new Arguments(words, ["android"], ["version", "device", "display-name", "memory", "disk"]),
+            GuestOS.MacOS => new Arguments(words, ["macos"], ["version", "display-name", .. Sizes]),
+            GuestOS.IOS => new Arguments(words, ["ios"], ["phone", "device", "display-name", "cpus", "memory"]),
             _ => new Arguments(words, ["windows", "offline", "keep-installer"], ["iso", "iso-url", "display-name", .. Sizes, .. Screen]),
         };
         var name = given.MachineName("default");
         if (os == GuestOS.Windows && given["iso"] is null && given["iso-url"] is null)
             throw new Failure($"Provide --iso {(OperatingSystem.IsWindows() ? @"C:\path\to\Windows.iso" : "/path/to/Windows.iso")}: Windows 11, from Microsoft's download page (https://www.microsoft.com/software-download)");
+        if (given["phone"] is not null && given["device"] is not null) throw new Failure("Use --phone for a phone that exists, or --device to make a new one, not both.");
         var needs = ResourcePlan.NeedsOf(os, host);
-        var memory = os == GuestOS.Android ? ResourcePlan.MemoryRange(os, host.MemoryBytes) : (needs.MinimumMemoryGiB, Math.Max(4, ResourcePlan.HostGiB(host.MemoryBytes)));
-        return new(name, os)
+        var memory = os == GuestOS.Android ? ResourcePlan.MemoryRange(os, host.MemoryBytes) : (needs.MinimumMemoryGiB, Math.Max(needs.MinimumMemoryGiB, ResourcePlan.HostGiB(host.MemoryBytes)));
+        var request = new CreateRequest(name, os)
         {
             DisplayName = given["display-name"], Version = given["version"], Device = given["device"],
             IsoPath = given["iso"] is { } iso ? FullPath(iso) : null, IsoUrl = given["iso-url"],
-            Cpus = given.Integer("cpus", needs.MinimumCores, Math.Max(2, Math.Min(64, host.Cores))),
+            Cpus = given.Integer("cpus", needs.MinimumCores, Math.Max(needs.MinimumCores, Math.Min(64, host.Cores))),
             MemoryGiB = given.Integer("memory", memory.Item1, memory.Item2),
             DiskGiB = given.Integer("disk", needs.MinimumDiskGiB, needs.MaximumDiskGiB),
             Width = given.Integer("width", 800, 3840), Height = given.Integer("height", 600, 2160),
             KeepInstaller = given.Has("keep-installer"), Offline = given.Has("offline"),
         };
+        // A phone is named as the tool names it, or by its folder.
+        return given["phone"] is { } phone ? request.Linking(phone.Contains('/') || phone.Contains('\\') || phone == "~" ? FullPath(phone) : phone) : request;
     }
 
     /// <summary>A path as a person types it: "~/Downloads/x.iso" too.</summary>

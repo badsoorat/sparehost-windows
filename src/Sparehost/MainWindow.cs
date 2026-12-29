@@ -218,7 +218,7 @@ public sealed class MainWindow : Window
     {
         CloseHint();
         var mine = tip = new TeachingTip { Title = title, Subtitle = text, PreferredPlacement = TeachingTipPlacementMode.Bottom, IsLightDismissEnabled = light,
-            PlacementMargin = new Thickness(12, 12, 12, Front.Machine?.Machine.IsPhone == true ? 60 : 12) };   // a phone's own buttons stand there
+            PlacementMargin = new Thickness(12, 12, 12, Front.Machine?.Machine.IsAndroid == true ? 60 : 12) };   // a phone's own buttons stand there
         if (act is not null)
         {
             mine.ActionButtonContent = act;
@@ -292,7 +292,7 @@ public sealed class MainWindow : Window
         if (wasFront) strip.SelectedItem = tabs[Math.Min(at, tabs.Count - 1)].Item;
         strip.TabItems.Remove(tab.Item);
         pages.Children.Remove(tab.Page);
-        if (IsFullScreen && Front.Machine is null) ToggleFullScreen();
+        if (IsFullScreen && Front.Machine is not { HasScreen: true }) ToggleFullScreen();
     }
 
     /// <summary>The page of the tab in front, and the keyboard to it.</summary>
@@ -302,7 +302,7 @@ public sealed class MainWindow : Window
         var front = Front;
         foreach (var tab in tabs) { tab.Page.Show(tab == front); tab.Machine?.InFront(tab == front); }
         Title = front.Machine is { } page ? $"{Words.Title(page.Machine)} – Sparehost" : "Sparehost";
-        if (IsFullScreen && front.Machine is null) ToggleFullScreen();
+        if (IsFullScreen && front.Machine is not { HasScreen: true }) ToggleFullScreen();
         home.InFront(front.Key == HomeKey);
         Ui.PostLast(() => { if (Front != front) return; front.Item.StartBringIntoView(); FocusPage(); });
     }
@@ -411,31 +411,38 @@ public sealed class MainWindow : Window
         catch (Exception error) { if (tabs.FirstOrDefault(tab => tab.Key == name)?.Machine is { } page) page.Failed(error); else ShowError(error); }
     }
 
+    static string AskedToShutDown(GuestOS os) => os switch
+    {
+        GuestOS.MacOS => $"{Words.Tool(os)} asks macOS to shut down, and turns it off if that takes more than 90 seconds. If macOS asks anything first, you'll see it in {Words.Tool(os)}'s own window.",
+        GuestOS.IOS => $"It shuts down by itself, as from its own menu. {Words.Tool(os)}'s own window closes then.",
+        _ => "It shuts down by itself, as from its own menu. If it asks anything first, you'll see it in its tab.",
+    };
+
     /// <summary>Asks, unless the person said not to, then shuts it down. Its tab stays unless it is being closed.</summary>
     public async void ShutDown(string name, bool thenClose = false)
     {
         if (Entry(name) is not { } entry) return;
-        if (services.Settings.AskBeforeClosingTab && !await ConfirmShutDown($"Shut down “{Words.Title(entry.Machine)}”?", "It shuts down by itself, as from its own menu. If it asks anything first, you'll see it in its tab.", "Shut down")) return;
+        if (services.Settings.AskBeforeClosingTab && !await ConfirmShutDown($"Shut down “{Words.Title(entry.Machine)}”?", AskedToShutDown(entry.Machine.Guest), "Shut down")) return;
         if (thenClose) closing.Add(name);
         if (!await StopOrOffer(name, entry)) closing.Remove(name);
     }
 
-    /// <summary>Shuts it down and starts it again when it is off.</summary>
+    /// <summary>Shuts it down and starts it again when it is off. When it can't be shut down, it isn't started again either, not even after a turning off.</summary>
     public async void Restart(string name)
     {
         if (Entry(name) is not { } entry) return;
-        if (services.Settings.AskBeforeClosingTab && !await ConfirmShutDown($"Restart “{Words.Title(entry.Machine)}”?", "It shuts down by itself, as from its own menu, and then starts again.", "Restart")) return;
-        if (await StopOrOffer(name, entry) && !leaving) Start(name);
+        if (services.Settings.AskBeforeClosingTab && !await ConfirmShutDown($"Restart “{Words.Title(entry.Machine)}”?", entry.Machine.Guest == GuestOS.MacOS ? AskedToShutDown(GuestOS.MacOS) + " Then it starts again." : "It shuts down by itself, as from its own menu, and then starts again.", "Restart")) return;
+        if (await StopOrOffer(name, entry, turnedOffCounts: false) && !leaving) Start(name);
     }
 
     /// <summary>True when it is off. A machine that can't be asked can be turned off, if the person wants that.</summary>
-    async Task<bool> StopOrOffer(string name, LibraryEntry entry)
+    async Task<bool> StopOrOffer(string name, LibraryEntry entry, bool turnedOffCounts = true)
     {
         try { await services.Library.StopAsync(name); return true; }
         catch (Exception error)
         {
             var dialog = Ui.Question($"“{Words.Title(entry.Machine)}” can't be asked to shut down now", $"It may still be starting. Turning it off loses anything unsaved inside it.\n({Ui.Say(error)})", "Turn off", risky: true);
-            return await Ui.AskAsync(root, dialog) && await TurnOffNow(name);
+            return await Ui.AskAsync(root, dialog) && await TurnOffNow(name) && turnedOffCounts;
         }
     }
 
@@ -463,7 +470,7 @@ public sealed class MainWindow : Window
     public async void Rename(string name)
     {
         if (Entry(name) is not { } entry) return;
-        var usual = Words.Usual(entry.Machine.Guest, entry.Machine.DeviceName);
+        var usual = Words.Unnamed(entry.Machine);
         var box = new TextBox { Text = entry.Machine.DisplayName ?? "", PlaceholderText = usual, MaxLength = 40 };
         AutomationProperties.SetName(box, "Name");
         box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
@@ -482,7 +489,9 @@ public sealed class MainWindow : Window
     {
         if (Entry(name) is not { } entry) return;
         var called = Words.Title(entry.Machine);
-        var dialog = Ui.Question($"Delete “{called}”?", "This deletes its disk: files, apps and settings. You can't undo this.", "Delete", risky: true);
+        var dialog = Ui.Question($"Delete “{called}”?", entry.Machine.Guest == GuestOS.IOS && !services.Apple.IsInside(entry.Machine)
+            ? $"This takes it out of Sparehost. The phone itself stays in {Words.Tool(GuestOS.IOS)}, and you can link it again."
+            : "This deletes its disk: files, apps and settings. You can't undo this.", "Delete", risky: true);
         if (!await Ui.AskAsync(root, dialog)) return;
         try { await services.Library.DeleteAsync(name); }
         catch (Exception error) { ShowError(error); }
@@ -529,8 +538,10 @@ public sealed class MainWindow : Window
     /// </summary>
     void MadeReady(Machine machine)
     {
-        Start(machine.Name, toFront: false);
-        Tell(InfoBarSeverity.Success, $"“{Words.Title(machine)}” is ready", "It is starting in its own tab.", act: "Show", run: () => Open(machine.Name));
+        // These run in another program's window, and macOS still has to be installed by hand: the person starts them.
+        var starts = !Words.HasOwnWindow(machine.Guest);
+        if (starts) Start(machine.Name, toFront: false); else Open(machine.Name, toFront: false);
+        Tell(InfoBarSeverity.Success, $"“{Words.Title(machine)}” is ready", starts ? "It is starting in its own tab." : machine.Guest == GuestOS.MacOS ? "Start it to install macOS in it." : "Start it when you want to use it.", act: "Show", run: () => Open(machine.Name));
         if (!active) WinSession.Flash(handle);
     }
 
@@ -547,7 +558,7 @@ public sealed class MainWindow : Window
     public void ToggleFullScreen()
     {
         if (IsFullScreen) AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
-        else if (Front.Machine is not null) AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+        else if (Front.Machine is { HasScreen: true }) AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         else return;
         barsPeek = false;
         UpdateBars();

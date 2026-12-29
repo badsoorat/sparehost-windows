@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in written for Sparehost's tests. It is not QEMU: it sleeps until it is ended.
+trap 'exit 0' TERM INT
+while :; do sleep 0.2; done

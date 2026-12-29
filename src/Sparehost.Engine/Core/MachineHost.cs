@@ -85,6 +85,34 @@ public sealed class MachineHost : IAsyncDisposable
         Changed?.Invoke();
     }
 
+    /// <summary>Waits for a shutdown that was asked for. Throws Failure with the reason when it couldn't be done and the machine is still on.</summary>
+    public async Task ShutDownAsync()
+    {
+        if (Machine.StopRefused is { } refused && await Task.WhenAny(Stopped, refused) == refused && Machine.State != RunState.Stopped) throw new Failure(await refused);
+        await Stopped;
+    }
+
+    /// <summary>In a status: why the last shutdown couldn't be done.</summary>
+    const string StopRefused = "stop-refused";
+
+    /// <summary>
+    /// The same for a machine that another process owns.
+    /// </summary>
+    /// <param name="canRefuse">It is asked every second whether it stays on. Only a macOS or iPhone machine ever says so.</param>
+    internal static async Task ShutDownElsewhereAsync(Store store, string name, bool canRefuse, TimeSpan? limit = null)
+    {
+        var since = System.Diagnostics.Stopwatch.StartNew();
+        for (var look = 1; store.IsRunning(name) && !(since.Elapsed > limit); look++)
+        {
+            await Task.Delay(200);
+            if (!canRefuse || look % 5 != 0) continue;
+            Values now;
+            try { now = await Mailbox.AskAsync(MachineSettings.HostControl(store, name), "status", new Dictionary<string, string>(), TimeSpan.FromSeconds(10), () => store.IsRunning(name)); }
+            catch (Failure) { continue; }   // it is busy, or just gone
+            if (now.TryGetValue(StopRefused, out var why)) throw new Failure(why);
+        }
+    }
+
     /// <summary>Turns it off now, like pulling the plug.</summary>
     public async Task TurnOffAsync()
     {
@@ -172,12 +200,21 @@ public sealed class MachineHost : IAsyncDisposable
                 {
                     ["name"] = Name, ["state"] = Word(State), ["pid"] = Environment.ProcessId.ToString(), ["os"] = Machine.Machine.Guest.Word(),
                 };
+                if (State == RunState.Running && Machine.StopRefused is { IsCompletedSuccessfully: true } refused) values[StopRefused] = refused.Result;
                 await AddKindsOwnAsync(values, limit);
                 return values;
 
             case "drive":
                 if (State is not (RunState.Running or RunState.Stopping)) throw new Failure($"It is {Word(State)}.");
                 var verb = arguments.GetValueOrDefault("verb") ?? "";
+                if (Machine.Machine.Guest is GuestOS.MacOS or GuestOS.IOS && Machine.Screen is null)
+                {
+                    // Its picture is in the window of the tool that runs it. The kind says so, in a Failure.
+                    if (verb != "status") return await Machine.AskAsync(verb, arguments, end.Token);
+                    var plain = new Dictionary<string, string> { ["driver"] = "none", ["os"] = Machine.Machine.Guest.Word(), ["version"] = AppVersion.Text };
+                    await AddKindsOwnAsync(plain, limit);
+                    return plain;
+                }
                 var done = await GuestDrive.RunAsync(verb, arguments, Machine.Screen, Machine.Machine, Path.Combine(Folder, "exchange"), end.Token);
                 if (verb == "status") await AddKindsOwnAsync(done, limit);
                 return done;

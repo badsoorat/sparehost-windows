@@ -10,7 +10,7 @@ public sealed record DemoOptions
 {
     public bool Empty { get; init; }
     public bool NoAndroid { get; init; }
-    /// <summary>Google's terms have not been agreed to yet.</summary>
+    /// <summary>Google's terms and Apple's notice have not been agreed to yet.</summary>
     public bool Terms { get; init; }
     /// <summary>An update waits for Sparehost to quit.</summary>
     public bool Update { get; init; }

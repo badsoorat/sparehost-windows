@@ -172,7 +172,7 @@ public sealed class SettingsCatalogTests
     {
         Assert.Equal(["clipboard", "sound", "microphone", "passwordless", "awake", "memory", "storage"], SettingsCatalog.Of(GuestOS.Ubuntu).Select(setting => setting.Name));
         Assert.Equal(["clipboard", "sound", "microphone", "camera", "memory", "storage"], SettingsCatalog.Of(GuestOS.Android).Select(setting => setting.Name));
-        Assert.Empty(SettingsCatalog.Of(GuestOS.IOS));
+        Assert.Equal(["clipboard", "memory"], SettingsCatalog.Of(GuestOS.IOS).Select(setting => setting.Name));
         Assert.False(SettingsCatalog.Of(GuestOS.Ubuntu).Single(setting => setting.Name == "microphone").Fallback);
         Assert.False(SettingsCatalog.Of(GuestOS.Windows).Single(setting => setting.Name == "microphone").Fallback);
         Assert.Equal("androidCamera", SettingsCatalog.Of(GuestOS.Android).Single(setting => setting.Name == "camera").Key);
@@ -419,8 +419,8 @@ public sealed class CreateArgumentsTests
         Assert.Equal("--disk must be in 64...2048", Refused("w", "--windows", "--iso", "x.iso", "--disk", "40"));
         Assert.Equal("Expected one VM name", Refused("u", "v", "--ubuntu"));
         Assert.StartsWith("Provide --iso", Refused("w", "--windows"));
-        Assert.Equal(new AppleKind(GuestOS.IOS).Unavailable(Host), Refused("i", "--ios", "--device", "iPhone 17"));
-        Assert.Equal(new AppleKind(GuestOS.MacOS).Unavailable(Host), Refused("m", "--macos"));
-        Assert.StartsWith("Say which system the new machine gets: --ubuntu, --windows or --android.", Refused("m"));
+        Assert.Equal(Kinds.For(GuestOS.IOS).Unavailable(Host with { IsArm64 = true }), Assert.Throws<Failure>(() => CreateArguments.Parse(["i", "--ios", "--device", "iPhone 17"], Host with { IsArm64 = true })).Message);
+        Assert.Equal(Kinds.For(GuestOS.MacOS).Unavailable(Host with { IsArm64 = true }), Assert.Throws<Failure>(() => CreateArguments.Parse(["m", "--macos"], Host with { IsArm64 = true })).Message);
+        Assert.StartsWith("Say which system the new machine gets: --ubuntu, --windows, --android, --macos or --ios.", Refused("m"));
     }
 }

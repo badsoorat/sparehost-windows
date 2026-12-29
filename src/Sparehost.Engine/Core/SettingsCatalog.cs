@@ -69,8 +69,7 @@ public static class SettingsCatalog
             : name == Switches.Camera ? $"A Windows machine in Sparehost has: {string.Join(", ", OnDesktop)}."
             : $"{name} is only for a virtual Mac. A Windows machine has: {string.Join(", ", OnDesktop)}.",
         GuestOS.Android => OnAndroid.Contains(name) ? null : $"An Android phone in Sparehost has: {string.Join(", ", OnAndroid)}.",
-        GuestOS.IOS => "An iPhone or iPad in Sparehost has no settings yet.",
-        _ => "A virtual Mac runs only on a Mac, so its settings can't be changed here.",
+        _ => Apple.AppleFeatures.Refusal(name, os),
     };
 
     /// <summary>What a switch does, in one line, for the Settings window.</summary>
@@ -80,6 +79,7 @@ public static class SettingsCatalog
         (Switches.Passwordless, GuestOS.Windows) => "Removes its password: it signs in by itself when it starts.",
         (Switches.Awake, GuestOS.Ubuntu) => "Its screen stays on, and it never locks or sleeps.",
         (Switches.Awake, GuestOS.Windows) => "Its display stays on, and it never sleeps.",
+        (Switches.Clipboard, GuestOS.IOS) => "Copy text on this computer or the phone, paste it on the other. Pictures and files don't cross.",
         _ => null,
     };
 

@@ -1,0 +1,33 @@
+#!/bin/sh
+# A stand-in written for Sparehost's tests. It is not vphone-linux and runs no phone: it writes down how it was called
+# (calls.txt beside it) and answers start, stop, status and list as the real command is described. Phones are the folders in
+# VSETUP_DEVICES. Its "emulator" is a script that sleeps.
+here=$(dirname "$(readlink -f "$0")")
+devices=${VSETUP_DEVICES:-$HOME/vphone-setup-work/devices}
+echo "$* SMP=${SMP:-} MEM=${MEM:-}" >> "$here/calls.txt"
+name=$2
+phone=$devices/$name
+
+is_on() { [ -f "$phone/standin.pid" ] && kill -0 "$(cat "$phone/standin.pid")" 2>/dev/null; }
+say_status() {
+    cid=$(cat "$devices/$1/cid" 2>/dev/null || echo 3)
+    if name=$1 phone=$devices/$1 && is_on; then echo "$1 running (QEMU pid $(cat "$phone/standin.pid")), vsock CID $cid"; else echo "$1 stopped, vsock CID $cid"; fi
+}
+
+case "$1" in
+start)
+    grep -qx booted "$phone/.create-state" 2>/dev/null || { echo "ERROR no finished phone called $name" >&2; exit 1; }
+    if is_on; then echo "$name is already running."; exit 0; fi
+    setsid "$here/qemu-system-aarch64" "file=$phone/Disk.img" < /dev/null > "$phone/serial.log" 2>&1 &
+    echo $! > "$phone/standin.pid"
+    echo "waiting for $name"
+    sleep 1
+    echo "$name is up and unlocked." ;;
+stop)
+    is_on || { echo "$name is not running."; exit 0; }
+    kill "$(cat "$phone/standin.pid")"; rm -f "$phone/standin.pid"
+    echo "$name stopped." ;;
+status) say_status "$name" ;;
+list) for one in "$devices"/*/; do say_status "$(basename "$one")"; done ;;
+*) echo "ERROR unknown command: $1" >&2; exit 1 ;;
+esac

@@ -2,14 +2,15 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Sparehost.Engine;
+using Sparehost.Engine.Apple;
 using Windows.System;
 
 namespace Sparehost;
 
 /// <summary>New virtual machine, in a tab: pick a system, then only what that system needs. Create hands it to the library and Home shows its progress.</summary>
-public sealed class NewMachinePage : UserControl
+public sealed partial class NewMachinePage : UserControl
 {
-    // What can be made here comes first. macOS and iOS can't, but a person who knows the Mac app looks for them, so they say why.
+    // The experimental ones come last. On a computer that can't have them they stay, and say why.
     static readonly GuestOS[] Systems = [GuestOS.Ubuntu, GuestOS.Windows, GuestOS.Android, GuestOS.MacOS, GuestOS.IOS];
 
     readonly AppServices services;
@@ -58,7 +59,7 @@ public sealed class NewMachinePage : UserControl
         buttons.MaxWidth = 720;
         foot = new Grid { MaxWidth = 720, Margin = new Thickness(32, 16, 32, 16) };
         foot.Children.Add(buttons);
-        Content = Ui.Rows("*,auto", scroller = new ScrollViewer { Content = Ui.Wide(page) }, new Border { Style = Ui.Style("BottomBarStyle"), Child = foot });
+        Content = Ui.Rows("*,auto", scroller = new ScrollViewer { Content = Ui.Wide(page) }, footBar = new Border { Style = Ui.Style("BottomBarStyle"), Child = foot });
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         IsTabStop = false;
@@ -68,6 +69,7 @@ public sealed class NewMachinePage : UserControl
     }
 
     readonly Grid foot;
+    readonly Border footBar;
     readonly ScrollViewer scroller;
     /// <summary>What F6 goes through.</summary>
     public IReadOnlyList<UIElement> Parts => [scroller, foot];
@@ -76,7 +78,7 @@ public sealed class NewMachinePage : UserControl
 
     public void Pick(GuestOS os) => tiles.SelectedIndex = Array.IndexOf(Systems, os);
 
-    public void Close() { closed = true; services.Ready.Changed -= HostChanged; }
+    public void Close() { closed = true; leaving.Cancel(); services.Ready.Changed -= HostChanged; }
 
     /// <summary>Something missing on this computer was put right, or went.</summary>
     void HostChanged()
@@ -91,21 +93,26 @@ public sealed class NewMachinePage : UserControl
     GridViewItem Tile(GuestOS os)
     {
         var here = services.Unavailable(os) is null;
-        var from = here ? From(os) : os is GuestOS.MacOS or GuestOS.IOS ? "Needs a Mac" : "Not on this computer";
-        var words = Ui.Column(2, Ui.Icon(Words.Icon(os), 28, "SecondaryIconStyle"), Ui.Text(Words.System(os), "BodyStrongTextBlockStyle", wrap: false), Ui.Text(from, "SecondaryCaptionStyle"));
+        var apple = Words.HasOwnWindow(os);
+        var from = here ? apple ? "Experimental" : From(os) : apple ? "Needs Intel or AMD" : "Not on this computer";
+        FrameworkElement line = here && apple
+            ? new Border { Style = Ui.Style("DemoMarkStyle"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), Child = Ui.Text(from, "BadgeTextStyle", wrap: false) }
+            : Ui.Text(from, "SecondaryCaptionStyle");
+        var words = Ui.Column(2, Ui.Icon(Words.Icon(os), 28, "SecondaryIconStyle"), Ui.Text(Words.Kind(os), "BodyStrongTextBlockStyle", wrap: false), line);
+        if (!here) words.Children[0].Opacity = words.Children[1].Opacity = 0.4;   // the reason under them stays readable
         ((FrameworkElement)words.Children[0]).Margin = new Thickness(0, 0, 0, 8);
         foreach (var part in words.Children.OfType<TextBlock>()) part.TextAlignment = TextAlignment.Center;
         // As wide as its words need at Windows' text size, and as high as they then are.
         var card = new Border { Style = Ui.Style("PictureStyle"), CornerRadius = new CornerRadius(4), Width = 120 * Ui.TextScale, MinHeight = 120, Padding = new Thickness(11), Child = words };
         var tile = new GridViewItem { Content = card, Margin = new Thickness(4) };
-        AutomationProperties.SetName(tile, Words.System(os));
+        AutomationProperties.SetName(tile, Words.Kind(os));
         AutomationProperties.SetHelpText(tile, here ? from : services.Unavailable(os)!);
         return tile;
     }
 
     static string From(GuestOS os) => os switch
     {
-        GuestOS.Windows => "Your own license", GuestOS.Android => "Free, from Google", GuestOS.Ubuntu => "Free, from Canonical", _ => "Free, from Apple",
+        GuestOS.Windows => "Your own license", GuestOS.Android => "Free, from Google", _ => "Free, from Canonical",
     };
 
     void Choose(GuestOS os)
@@ -113,9 +120,22 @@ public sealed class NewMachinePage : UserControl
         system = os;
         unavailable = services.Unavailable(os);
         (cores, memory, storage) = (null, null, null);
-        if (!nameEdited) name = Unused(Words.Usual(os, phone));
+        UsualName();
         Rebuild();
     }
+
+    /// <summary>The phone's name says whether it is a tablet.</summary>
+    string? Device => system switch { GuestOS.Android => phone, GuestOS.IOS => Making ? model.Name : linked?.ModelName, _ => null };
+
+    /// <summary>A name that fits what is chosen, until the person writes one.</summary>
+    void UsualName()
+    {
+        if (nameEdited) return;
+        name = Unused(Words.Usual(system, Device));
+        if (nameField is not null) nameField.Text = name;
+    }
+
+    TextBox? nameField;
 
     /// <summary>"Ubuntu", then "Ubuntu 2", "Ubuntu 3".</summary>
     string Unused(string wanted) => NameMaker.Unique(wanted, services.Library.Entries.Select(e => Words.Title(e.Machine))
@@ -129,8 +149,13 @@ public sealed class NewMachinePage : UserControl
     void Rebuild()
     {
         form.Children.Clear();
-        ready = false;
+        (ready, space, nameField) = (false, null, null);
+        var apple = unavailable is null && IsApple;
+        // The notice has its own two buttons, and nothing to create yet.
+        footBar.Show(!apple || services.Apple.Agreed);
         if (unavailable is { } why) Explain(why);
+        else if (apple && !services.Apple.Agreed) Notice();
+        else if (apple) AppleForm();
         else if (system == GuestOS.Android && !services.AndroidTerms.Agreed) Terms();
         else Form();
         UpdateCreate();
@@ -139,11 +164,11 @@ public sealed class NewMachinePage : UserControl
     /// <summary>Why it can't be made here, and what would change that.</summary>
     void Explain(string why)
     {
-        if (system is not (GuestOS.MacOS or GuestOS.IOS) && services.Ready.Blocker is { } blocker) why = $"{blocker.Title}. {blocker.Detail}";
-        var words = Ui.Column(4, Ui.Icon(Words.Icon(system), 40, "SecondaryIconStyle"), Ui.Text($"{Words.System(system)} can't be made here", "SubtitleTextBlockStyle"), Ui.Text(why, "SecondaryTextStyle"));
+        if (!IsApple && services.Ready.Blocker is { } blocker) why = $"{blocker.Title}. {blocker.Detail}";
+        var words = Ui.Column(4, Ui.Icon(Words.Icon(system), 40, "SecondaryIconStyle"), Ui.Text($"{Words.Kind(system)} can't be made here", "SubtitleTextBlockStyle"), Ui.Text(why, "SecondaryTextStyle"));
         ((FrameworkElement)words.Children[0]).Margin = new Thickness(0, 0, 0, 12);
         foreach (var part in words.Children.OfType<TextBlock>()) { part.TextAlignment = TextAlignment.Center; part.IsTextSelectionEnabled = true; }
-        if (system is not (GuestOS.MacOS or GuestOS.IOS))
+        if (!IsApple)   // their reason is the processor: nothing here changes that
             foreach (var finding in services.Ready.Trouble.Where(finding => finding.Fix is not null))
             {
                 var fix = HomePage.FixButton(services, window, finding);
@@ -170,6 +195,7 @@ public sealed class NewMachinePage : UserControl
         var nameBox = new TextBox { Text = name, MinWidth = 220, MaxLength = 40 };
         nameBox.TextChanged += (_, _) => { if (nameBox.Text == name) return; name = nameBox.Text; nameEdited = name.Length > 0; UpdateCreate(); };
         nameBox.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter && create.IsEnabled) { e.Handled = true; Create(); } };
+        nameField = nameBox;
         Add(new SettingRow("Name", "", nameBox));
 
         if (system == GuestOS.Android)
@@ -179,9 +205,7 @@ public sealed class NewMachinePage : UserControl
             Add(new SettingRow("Device", "", Combo(phones, phones.ToList().IndexOf(phone), i =>
             {
                 phone = phones[i];
-                if (nameEdited) return;
-                name = Unused(Words.Usual(system, phone));
-                nameBox.Text = name;
+                UsualName();
             })));
         }
         var choices = services.Catalog.Versions(system);
@@ -199,11 +223,12 @@ public sealed class NewMachinePage : UserControl
             Add(row);
         }
         if (system == GuestOS.Windows) Disc();
-
-        Add(system switch
+        if (system == GuestOS.IOS) Phone(looks[system]);
+        else Add(system switch
         {
             GuestOS.Android => new SettingRow("With Google Play", "Sign in with a Google Account on the phone to get apps. No lock screen, so it is always ready.", icon: "\uE73E"),
             GuestOS.Windows => new SettingRow("Automatic setup", "Installs in the background. Local account, no password.", icon: "\uE73E"),
+            GuestOS.MacOS => new SettingRow("Apple's installer needs you", $"Sparehost makes the virtual machine. You then install macOS in it, in {Words.Tool(system)}'s own window. The steps are shown.", icon: "\uE946"),
             _ => new SettingRow("Automatic setup", "Installs in the background, from Canonical's own disk. Its own account, no password.", icon: "\uE73E"),
         });
         if (system == GuestOS.Windows && services.WindowsNotice is { } notice)
@@ -287,7 +312,7 @@ public sealed class NewMachinePage : UserControl
     ProgressBar? level;
     TextBlock? need;
 
-    SizePlan Plan => services.Sizes.ForNew(system, versions.GetValueOrDefault(system), system == GuestOS.Windows && discIsFile);
+    SizePlan Plan => services.Sizes.ForNew(system, versions.GetValueOrDefault(system), system == GuestOS.IOS ? !Making : system == GuestOS.Windows && discIsFile);
 
     void Space()
     {
@@ -298,7 +323,7 @@ public sealed class NewMachinePage : UserControl
         space = new SettingRow("Disk space", "", Ui.Column(8, need, level));
         diskNote = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false };
         memoryNote = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false };
-        Add(space);
+        if (system != GuestOS.IOS || Making) Add(space);   // a phone that exists takes no room and no download
         Add(diskNote);
         Add(memoryNote);
         UpdateSpace();
@@ -308,13 +333,15 @@ public sealed class NewMachinePage : UserControl
     {
         if (space is null || need is null || level is null) return;
         var plan = Plan;
-        var from = system switch { GuestOS.Windows => "Microsoft", GuestOS.Android => "Google", _ => "Canonical" };
-        space.Detail = plan.DownloadBytes == 0 ? "Nothing to download" : $"Downloads about {Words.Gb(plan.DownloadBytes)} from {from}";
+        var from = system switch { GuestOS.Windows => "Microsoft", GuestOS.Android => "Google", GuestOS.IOS => "Apple", _ => "Canonical" };
+        space.Detail = system == GuestOS.MacOS ? "Downloads about 1 GB from Apple now, the rest while you install macOS" : plan.DownloadBytes == 0 ? "Nothing to download" : $"Downloads about {Words.Gb(plan.DownloadBytes)} from {from}";
         need.Text = $"Needs {Math.Ceiling(plan.NeededBytes / 1e9):0} GB · {Math.Floor(plan.FreeBytes / 1e9):0} GB available";
         level.Value = plan.FreeBytes > 0 ? Math.Min(1, (double)plan.NeededBytes / plan.FreeBytes) : 1;
         level.ShowError = plan.Blocked;
-        diskNote!.Message = plan.DiskWarning ?? "";
-        diskNote.IsOpen = plan.DiskWarning is not null;
+        // What stops an iPhone or a macOS machine the engine says in its own words. macOS' stands with its tool already.
+        var trouble = Making && looks.TryGetValue(system, out var look) && look.Problem is null ? look.MakingProblem ?? plan.DiskWarning : IsApple && plan.Blocked ? null : plan.DiskWarning;
+        diskNote!.Message = trouble ?? "";
+        diskNote.IsOpen = trouble is not null;
         var caution = memory is { } chosen ? services.Sizes.MemoryCaution(chosen) : plan.MemoryWarning;
         memoryNote!.Message = caution ?? "";
         memoryNote.IsOpen = caution is not null;
@@ -326,7 +353,7 @@ public sealed class NewMachinePage : UserControl
         var plan = Plan;
         var title = Ui.Text("Options");
         var chosen = Ui.Text("", "SecondaryCaptionStyle");
-        void Summary() => chosen.Text = $"{cores ?? plan.Cores.Recommended} cores, {memory ?? plan.MemoryGiB.Recommended} GB memory, {storage ?? plan.StorageGiB.Recommended} GB storage";
+        void Summary() => chosen.Text = $"{cores ?? plan.Cores.Recommended} cores, {memory ?? plan.MemoryGiB.Recommended} GB memory{(system == GuestOS.IOS ? "" : $", {storage ?? plan.StorageGiB.Recommended} GB storage")}";
         Summary();
         var words = Ui.Column(0, title, chosen);
         words.Margin = new Thickness(0, 12, 0, 12);
@@ -334,8 +361,9 @@ public sealed class NewMachinePage : UserControl
             Sizes.Row("Cores", "", plan.Cores, cores ?? plan.Cores.Recommended, 1, v => { cores = v; Summary(); }).Inside(),
             Sizes.Row("Memory", " GB", plan.MemoryGiB, memory ?? plan.MemoryGiB.Recommended, 1, v => { memory = v; Summary(); UpdateSpace(); }).Inside());
         var disk = Sizes.Row("Storage", " GB", plan.StorageGiB, storage ?? plan.StorageGiB.Recommended, system == GuestOS.Android ? 2 : 16, v => { storage = v; Summary(); }).Inside();
-        disk.Detail += "\n" + (system == GuestOS.Android ? "Takes only what the phone uses. It can be raised once later, not lowered." : "Takes only what it uses. It can be raised later, not lowered.");
-        rows.Children.Add(disk);
+        disk.Detail += "\n" + (system == GuestOS.Android ? "Takes only what the phone uses. It can be raised once later, not lowered." : "Takes only what it uses. It can be raised later, not lowered.")
+            + (system == GuestOS.MacOS ? " macOS then needs three commands typed inside it." : "");
+        if (system != GuestOS.IOS) rows.Children.Add(disk);   // every phone gets the tool's own
         if (system == GuestOS.Ubuntu || (system == GuestOS.Windows && !discIsFile))
             rows.Children.Add(SettingRow.Switch("Keep the installer", "Skips the download next time", keepDownload, on => keepDownload = on).Row.Inside());
         var expander = new Expander { Header = words, Content = rows, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -349,7 +377,7 @@ public sealed class NewMachinePage : UserControl
     {
         var disc = system != GuestOS.Windows || (discIsFile ? discFile is not null
             : Uri.TryCreate(discAddress, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps);
-        create.IsEnabled = ready && name.Trim().Length > 0 && disc && !Plan.Blocked;
+        create.IsEnabled = ready && name.Trim().Length > 0 && disc && !Plan.Blocked && (!IsApple || AppleReady);
     }
 
     void Create()
@@ -358,10 +386,11 @@ public sealed class NewMachinePage : UserControl
         var windows = system == GuestOS.Windows;
         var request = new CreateRequest(FolderName(title), system)
         {
-            DisplayName = title, Version = versions.GetValueOrDefault(system), Device = system == GuestOS.Android ? phone : null,
+            DisplayName = title, Version = versions.GetValueOrDefault(system), Device = system == GuestOS.Android ? phone : Making ? model.Id : null,
             Cpus = cores, MemoryGiB = memory, DiskGiB = storage, KeepInstaller = keepDownload,
             IsoPath = windows && discIsFile ? discFile : null, IsoUrl = windows && !discIsFile ? discAddress : null,
         };
+        if (system == GuestOS.IOS && !Making) request = request.Linking(linked!.Folder);
         try
         {
             services.Library.Create(request);

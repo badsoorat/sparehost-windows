@@ -589,8 +589,8 @@ public sealed class SetupCard : Card
         bar.IsIndeterminate = state.Percent is null;
         if (state.Percent is { } percent) bar.Value = Math.Clamp(percent, 0, 100);
         var line = state.Error is not null ? "Setup stopped" : "Setting up" + (state.Percent is { } p ? $" · {p:0}%" : "");
-        Line.Text = $"{line} · {Words.System(job.Os)}";
-        AutomationProperties.SetName(Widget, $"{title}, {line}, {Words.System(job.Os)}");
+        Line.Text = $"{line} · {Words.Kind(job.Os)}";
+        AutomationProperties.SetName(Widget, $"{title}, {line}, {Words.Kind(job.Os)}");
     }
 
     /// <summary>A screen reader says a new step or an error, and not every percent.</summary>
@@ -598,7 +598,7 @@ public sealed class SetupCard : Card
 
     async void Stop()
     {
-        var dialog = Ui.Question($"Stop setting up “{title}”?", "This deletes the unfinished download. You can set it up again later.", "Stop", risky: true, back: "Keep going");
+        var dialog = Ui.Question($"Stop setting up “{title}”?", Words.HasOwnWindow(job.Os) ? "You can set it up again later." : "This deletes the unfinished download. You can set it up again later.", "Stop", risky: true, back: "Keep going");
         if (await Ui.AskAsync(Widget, dialog)) job.Cancel();
     }
 

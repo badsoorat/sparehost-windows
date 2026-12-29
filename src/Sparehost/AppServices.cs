@@ -18,6 +18,7 @@ public sealed class AppServices : IDisposable
     public required IUpdates Updates { get; init; }
     public required ICatalog Catalog { get; init; }
     public required IAndroidTerms AndroidTerms { get; init; }
+    public required IAppleDesk Apple { get; init; }
     /// <summary>What this computer still needs before machines run well.</summary>
     public required HostState Ready { get; init; }
     /// <summary>Why this computer can't make that kind; null when it can.</summary>
@@ -64,7 +65,7 @@ public sealed class AppServices : IDisposable
                 library.Raise();
                 return library.Running(machine.Name) is { } running && !await running.ApplySwitchAsync(name, on) ? "Applies the next time it starts." : null;
             },
-            Settings = new DemoSettings(), Updates = new DemoUpdates(options.Update), Catalog = new DemoCatalog(), AndroidTerms = new DemoTerms(options),
+            Settings = new DemoSettings(), Updates = new DemoUpdates(options.Update), Catalog = new DemoCatalog(), AndroidTerms = new DemoTerms(options), Apple = new DemoApple(options),
             Times = library.Times, Thumbnail = _ => null, SpaceUsed = library.SpaceUsed, FreeSpace = () => 149_000_000_000,
             Unavailable = os => os switch
             {
@@ -97,7 +98,7 @@ public sealed class AppServices : IDisposable
         var services = new AppServices
         {
             Store = store, Library = library, Switches = switches, Sizes = new EngineSizes(host, library, desk), Settings = new EngineSettings(settings),
-            Inside = new EngineInside(store), Catalog = new EngineCatalog(desk), Updates = new EngineUpdates(), AndroidTerms = new EngineTerms(desk),
+            Inside = new EngineInside(store), Catalog = new EngineCatalog(desk), Updates = new EngineUpdates(), AndroidTerms = new EngineTerms(desk), Apple = new EngineApple(host),
             Ready = new HostState(Look, HostState.RunFix), WindowsNotice = WindowsKind.Notice,
             Unavailable = os => why.TryGetValue(os, out var known) ? known : Kinds.For(os).Unavailable(host.Info),
             SetSwitch = async (machine, name, on) => (await library.SetAsync(machine.Name, name, on ? "on" : "off")).Note,
@@ -138,8 +139,8 @@ public sealed record SizePlan(SizeRange Cores, SizeRange MemoryGiB, SizeRange St
 
 public interface ISizeAdvice
 {
-    /// <summary>For a new one. <paramref name="version"/> is the chosen one's; a Windows disc that is here already needs no download.</summary>
-    SizePlan ForNew(GuestOS os, string? version, bool discIsHere);
+    /// <summary>For a new one. <paramref name="version"/> is the chosen one's; a Windows disc, or an iPhone, that is here already needs no download.</summary>
+    SizePlan ForNew(GuestOS os, string? version, bool isHere);
     /// <summary>For one that exists. Its storage's Least is what its disk has: storage only goes up.</summary>
     SizePlan ForExisting(Machine machine);
     /// <summary>Said when that much memory leaves this computer little; null when it leaves enough.</summary>

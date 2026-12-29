@@ -1,0 +1,81 @@
+#!/bin/sh
+# A stand-in written for Sparehost's tests. It is not reims-ctl and has none of its code: it runs nothing, downloads nothing,
+# and answers like the tool does, as far as the project's documents say. A "machine" is a folder, a small file and a `sleep`.
+#
+# Every call is added to calls.txt beside the list of machines. Without Sparehost's two folders in the environment it refuses,
+# so a call that forgot them fails its test.
+# Pretending: STANDIN_VERSION (the version it says), STANDIN_FAIL="create" (that command fails).
+
+config=$REIMS_CTL_CONFIG_DIR data=$REIMS_CTL_DATA_DIR
+if [ -z "$config" ] || [ -z "$data" ]; then echo "reims-ctl: stand-in: REIMS_CTL_CONFIG_DIR and REIMS_CTL_DATA_DIR must be set" >&2; exit 1; fi
+mkdir -p "$config/vms" "$data"
+echo "$*" >> "$config/calls.txt"
+
+fail() { echo "reims-ctl: $*" >&2; exit 1; }
+[ "$STANDIN_FAIL" = "$1" ] && fail "the stand-in was told to fail at $1"
+
+# A machine's file: its folder, then the process that stands for the running machine (empty when it is off).
+folder() { sed -n 1p "$config/vms/$1"; }
+process() { sed -n 2p "$config/vms/$1"; }
+is_on() { p=$(process "$1"); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+keep() { printf '%s\n%s\n' "$2" "$3" > "$config/vms/$1"; }
+known() { [ -n "$1" ] && [ -f "$config/vms/$1" ] || fail "no VM named $1"; }
+
+verb=$1 vm=$2
+case $verb in
+    --version) echo "reims-ctl ${STANDIN_VERSION:-2026-12-28.5b25cbd} (0000000000000000000000000000000000000000)" ;;
+    doctor)
+        echo "ok   host: a stand-in"
+        echo "FAIL vulkan: no graphics card that can be used"
+        exit 1 ;;
+    list)
+        mark=""
+        printf '['
+        for file in "$config"/vms/*; do
+            [ -f "$file" ] || continue
+            name=$(basename "$file") state=stopped pid=null
+            [ -d "$(folder "$name")" ] || state=missing
+            if is_on "$name"; then state=running pid=$(process "$name"); fi
+            printf '%s\n  { "name": "%s", "dir": "%s", "state": "%s", "pid": %s }' "$mark" "$name" "$(folder "$name")" "$state" "$pid"
+            mark=,
+        done
+        echo ']' ;;
+    create)
+        [ -f "$config/vms/$vm" ] && fail "a VM named $vm already exists"
+        dir=
+        while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done
+        [ -n "$dir" ] || fail "the stand-in needs --dir"
+        [ -z "$(ls -A "$dir" 2>/dev/null)" ] || fail "$dir is not empty"
+        mkdir -p "$dir"
+        echo "$vm: downloading the macOS Tahoe 26 recovery image"
+        echo "$vm: downloading the macOS Tahoe 26 recovery image: 37% of 850 MB, about 2 min left"
+        echo "$vm: downloading the macOS Tahoe 26 recovery image: 100% of 850 MB"
+        echo "$vm: making the startup disk"
+        echo "$vm: done"
+        keep "$vm" "$dir" ""
+        echo "created $vm in $dir" ;;
+    start)
+        known "$vm"
+        is_on "$vm" && fail "$vm already runs (pid $(process "$vm"))"
+        # Like the real machine it lives on after this command, with this command's output still open.
+        sleep 900 &
+        keep "$vm" "$(folder "$vm")" $!
+        echo "$vm: running, pid $!" ;;
+    stop)
+        known "$vm"
+        is_on "$vm" || { echo "$vm: not running"; exit 0; }
+        kill "$(process "$vm")"
+        keep "$vm" "$(folder "$vm")" ""
+        echo "$vm: stopped" ;;
+    set) known "$vm"; echo "$vm: saved" ;;
+    resize) known "$vm"; is_on "$vm" && fail "$vm is running: stop it first"; echo "$vm: the disk is $3 now"; echo "(the commands to type inside macOS)" ;;
+    eject) known "$vm"; echo "$vm: installer removed" ;;
+    delete)
+        known "$vm"
+        is_on "$vm" && fail "$vm is running (pid $(process "$vm")): stop it first"
+        [ "$3" = --yes ] || { echo "nothing deleted"; exit 0; }
+        rm -rf "$(folder "$vm")"
+        rm -f "$config/vms/$vm"
+        echo "$vm: deleted" ;;
+    *) echo "error: unrecognized subcommand '$verb'" >&2; exit 2 ;;
+esac

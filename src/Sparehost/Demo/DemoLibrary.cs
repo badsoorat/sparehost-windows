@@ -1,4 +1,5 @@
 using Sparehost.Engine;
+using Sparehost.Engine.Apple;
 
 namespace Sparehost.Demo;
 
@@ -22,6 +23,8 @@ sealed class DemoLibrary : ILibrary
         Add("android-phone", GuestOS.Android, "14", 4, 4, 16, on: true, device: "Pixel 8");
         Add("work", GuestOS.Ubuntu, "24.04", 4, 4, 128, title: "Work");
         Add("build-server", GuestOS.Ubuntu, "26.04", 2, 4, 64, title: "Build Server", state: EntryState.RunningElsewhere);
+        Add("macos", GuestOS.MacOS, "26", 4, 8, 128, on: true, title: "macOS");
+        Add("iphone", GuestOS.IOS, null, 8, 8, 64, device: "iPhone 16");
         setups.Add(new DemoSetup(this, new CreateRequest("ubuntu-2", GuestOS.Ubuntu) { DisplayName = "Ubuntu 2", Version = "26.04" }, 0.42, null));
         setups.Add(new DemoSetup(this, new CreateRequest("windows-11-2", GuestOS.Windows) { DisplayName = "Windows 11 2" }, 0.2, "The download stopped: this computer appears to be offline."));
     }
@@ -92,9 +95,14 @@ sealed class DemoLibrary : ILibrary
     {
         lock (gate) setups.Remove(job);
         var r = job.Request;
-        if (made) lock (gate) Add(r.Name, r.Os, r.Version, r.Cpus ?? 4, r.MemoryGiB ?? 4, r.DiskGiB ?? 64, title: r.DisplayName, device: r.Device);
+        if (made) lock (gate) Add(r.Name, r.Os, Version(r), r.Cpus ?? 4, r.MemoryGiB ?? 4, r.DiskGiB ?? 64, title: r.DisplayName, device: r.LinkedPhone() is null ? PhoneModel.Find(r.Device)?.Name ?? r.Device : null);
         Raise();
     }
+
+    static string? Version(CreateRequest r) => r.Os switch
+    {
+        GuestOS.MacOS => MacOffer.Releases.FirstOrDefault(release => release.Word == r.Version)?.Version, GuestOS.IOS => PhoneModel.Find(r.Device)?.Ios, _ => r.Version,
+    };
 
     public Task DeleteAsync(string name) { lock (gate) machines.RemoveAll(m => m.Name == name); Raise(); return Task.CompletedTask; }
     public void Rename(string name, string? displayName) { lock (gate) if (Find(name) is { } m) m.DisplayName = displayName; Raise(); }
@@ -110,8 +118,10 @@ sealed class DemoMachine : IRunningMachine
     public DemoMachine(Machine machine, bool started)
     {
         Machine = machine;
-        if (started) (State, screen) = (RunState.Running, new DemoScreen(machine.Guest));
+        if (started) (State, screen) = (RunState.Running, Picture(machine));
     }
+
+    static DemoScreen? Picture(Machine machine) => Words.HasOwnWindow(machine.Guest) ? null : new DemoScreen(machine.Guest);
 
     public Machine Machine { get; }
     public string Directory => Path.GetTempPath();
@@ -123,7 +133,7 @@ sealed class DemoMachine : IRunningMachine
     public async Task StartAsync(CancellationToken cancel = default)
     {
         await Task.Delay(2500, cancel);
-        (State, screen) = (RunState.Running, new DemoScreen(Machine.Guest));
+        (State, screen) = (RunState.Running, Picture(Machine));
         Changed?.Invoke();
     }
 
@@ -173,6 +183,8 @@ sealed class DemoSetup : ISetupJob
 
     SetupState Progress()
     {
+        if (Os == GuestOS.MacOS) return new SetupState("Downloading the macOS Tahoe 26 recovery image", done * 100, $"{done * 100:0}% of 850 MB", null, false);
+        if (Os == GuestOS.IOS) return new SetupState(Request.LinkedPhone() is null ? "Making the phone" : $"Finding {Words.Tool(Os)}…", Request.LinkedPhone() is null ? done * 100 : null, null, null, false);
         var system = Os switch { GuestOS.Windows => "Windows 11", GuestOS.Android => $"Android {Request.Version}", _ => $"Ubuntu {Request.Version} LTS" };
         var (from, size) = Os switch { GuestOS.Android => ("Google", 1.9), GuestOS.Windows => ("Microsoft", 8.5), _ => ("Canonical", 0.9) };
         return done < 0.6
@@ -182,7 +194,7 @@ sealed class DemoSetup : ISetupJob
 
     void Step()
     {
-        done += 0.0015;
+        done += Request.LinkedPhone() is null ? 0.0015 : 0.2;   // a phone that exists is only linked
         if (done >= 1) { timer?.Dispose(); State = State with { Finished = true }; library.Finish(this, made: true); return; }
         State = Progress();
         Changed?.Invoke();
@@ -260,6 +272,7 @@ sealed class DemoCatalog : ICatalog
     public IReadOnlyList<VersionChoice> Versions(GuestOS os) => os switch
     {
         GuestOS.Ubuntu => [new("26.04", "Ubuntu 26.04 LTS", true), new("24.04", "Ubuntu 24.04 LTS", false)],
+        GuestOS.MacOS => [.. MacOffer.Releases.Select(release => new VersionChoice(release.Word, release.Title, release == MacOffer.Releases[0]))],
         GuestOS.Android => [new("16", "Android 16", false), new("15", "Android 15", false), new("14", "Android 14", true), new("13", "Android 13", false)],
         _ => [],
     };
@@ -274,6 +287,27 @@ sealed class DemoTerms(DemoOptions options) : IAndroidTerms
     public void Agree() => Agreed = true;
 }
 
+/// <summary>As if both tools were on this computer.</summary>
+sealed class DemoApple(DemoOptions options) : IAppleDesk
+{
+    readonly HashSet<string> installed = [];
+    public bool Agreed { get; private set; } = !options.Terms;
+    public void Agree() => Agreed = true;
+
+    public async Task<AppleLook> LookAsync(GuestOS os, CancellationToken cancel = default)
+    {
+        await Task.Delay(800, cancel);
+        return os == GuestOS.MacOS
+            ? new(MacOffer.Tool, MacOffer.Page, true, "2026-12-28.5b25cbd", null, [], [])
+            : new(Words.Tool(os), "", true, "0.6.1", null, ["Only NVIDIA cards are reported to work with vphone-windows."], [new("work", @"C:\demo\work", "iPhone17,3"), new("first", @"C:\demo\first", "iPhone17,3", UsedBy: "iphone")]);
+    }
+
+    public bool InstallPending(Machine machine) => machine.Guest == GuestOS.MacOS && !installed.Contains(machine.Name);
+    public IReadOnlyList<string> ToDo(Machine machine, IRunningMachine? running) => InstallPending(machine) ? MacKind.InstallSteps(machine.Name) : [];
+    public Task<string> FinishInstallAsync(string name) { installed.Add(name); return Task.FromResult("installer removed"); }
+    public bool IsInside(Machine machine) => false;
+}
+
 /// <summary>The Mac app's arithmetic (port-map 8.3), on this computer's real memory and a made-up free space.</summary>
 sealed class DemoSizes(DemoLibrary library) : ISizeAdvice
 {
@@ -285,12 +319,15 @@ sealed class DemoSizes(DemoLibrary library) : ISizeAdvice
     {
         GuestOS.Windows => (4, 8, 64, 64, 21, 8_530_000_000),
         GuestOS.Android => (4, 4, 16, 6, 8, 1_900_000_000),
+        GuestOS.MacOS => (4, 8, 128, 64, 75, 0),
+        GuestOS.IOS => (8, 8, 64, 64, 61, 14_000_000_000),
         _ => (4, 4, 64, 32, 10, version == "24.04" ? 605_000_000 : 930_000_000),
     };
 
     static SizeRange Cores(int wanted) => new(1, Host.Cores, Math.Clamp(wanted, 2, Math.Max(2, Host.Cores / 2)));
     static SizeRange Memory(GuestOS os, int wanted) => os == GuestOS.Android
-        ? new(2, Math.Max(4, HostGiB / 2), wanted) : new(4, Math.Max(4, HostGiB - 4), Math.Min(wanted, Math.Max(4, HostGiB - 4)));
+        ? new(2, Math.Max(4, HostGiB / 2), wanted) : Desktop(os == GuestOS.IOS ? 8 : 4, wanted);
+    static SizeRange Desktop(int least, int wanted) => new(least, Math.Max(least, HostGiB - 4), Math.Min(wanted, Math.Max(least, HostGiB - 4)));
 
     public SizePlan ForNew(GuestOS os, string? version, bool discIsHere)
     {

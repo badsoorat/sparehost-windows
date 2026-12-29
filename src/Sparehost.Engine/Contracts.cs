@@ -263,6 +263,11 @@ public interface IRunningMachine : IAsyncDisposable
     Task StartAsync(CancellationToken cancel = default);
     /// <summary>Asks the system inside to shut down, as its own power button would. Returns at once.</summary>
     Task RequestStopAsync();
+    /// <summary>
+    /// Finishes with the reason when the shutdown that was asked for last (or a turning off) couldn't be done and the machine is
+    /// still on; until then it is unfinished. Null: nothing was asked, or this kind of machine never finds out.
+    /// </summary>
+    Task<string>? StopRefused => null;
     /// <summary>Turns it off now, like pulling the plug.</summary>
     Task TurnOffAsync();
     /// <summary>Finishes when the machine has stopped, however that came about.</summary>
@@ -305,7 +310,7 @@ public sealed record CreateRequest(string Name, GuestOS Os)
 public sealed record HostInfo(bool IsArm64, bool IsLinux, bool IsWindows, long MemoryBytes, int Cores)
 {
     public static HostInfo Current => new(
-        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64,
+        System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 && Environment.GetEnvironmentVariable("SPAREHOST_TEST_PRETEND_X64") != "1",
         OperatingSystem.IsLinux(), OperatingSystem.IsWindows(),
         GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, Environment.ProcessorCount);
 }

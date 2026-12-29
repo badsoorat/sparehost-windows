@@ -42,10 +42,20 @@ public sealed class ResourcePlan
     /// <summary>Windows 11: the least Microsoft allows is 4 GB, 2 cores and 64 GB. It takes 11 GB once installed; its first updates want the rest.</summary>
     public static readonly Needs Windows = new(new Size(8, 4), 4, 2, 21, 31, VirtualDiskGiB, 64, 2048);
 
+    /// <summary>macOS, in reims-ctl: about 80 GB while it is installed. Its disk takes only what macOS uses.</summary>
+    public static readonly Needs MacOS = new(new Size(8, 4), 4, 2, 75, 100, 128, 64, 2048);
+    /// <summary>
+    /// An iPhone that exists in the person's tool: linking it takes no room here. 8 GB is what the tool itself gives a phone, and
+    /// 64 GB the storage it makes one with. The processor is imitated, so it gets more cores than the others.
+    /// </summary>
+    public static readonly Needs IPhone = new(new Size(8, 8), 8, 4, 0, 0, 64, 64, 64);
+    /// <summary>A new iPhone, made by the tool on Windows: about 80 GB while it is made.</summary>
+    public static readonly Needs NewIPhone = IPhone with { HeadroomGiB = 75, ComfortableGiB = 100 };
+
     /// <summary>The needs of a kind of machine. A phone's memory and cores depend on this computer.</summary>
     public static Needs NeedsOf(GuestOS os, HostInfo host) => os switch
     {
-        GuestOS.Windows => Windows,
+        GuestOS.Windows => Windows, GuestOS.MacOS => MacOS, GuestOS.IOS => IPhone,
         // Android 14 with Google Play starts and works in 6 GB; the emulator wants 1.2 times a phone's storage free, plus 2 GB.
         GuestOS.Android => new(new Size(host.MemoryBytes > 9_000_000_000 ? 3 : 2, Math.Min(4, Math.Max(2, host.Cores / 2))), 2, 2, 10, 20, 32, 6, 256),
         _ => Ubuntu,
@@ -121,21 +131,26 @@ public sealed class ResourcePlan
     /// <summary>What is added has to fit on this computer, with 2 GB to spare.</summary>
     static bool Fits(int size, int over, long freeBytes) => size <= over || (double)(size - over) * BytesPerGiB + 2e9 < freeBytes;
 
+    /// <summary>The least storage a desktop can have.</summary>
+    static int LeastDisk(GuestOS os) => (os switch { GuestOS.Windows => Windows, GuestOS.MacOS => MacOS, _ => Ubuntu }).MinimumDiskGiB;
+
     /// <summary>The storage sizes a new machine can have. A desktop's usual 64 GB is always there (a disk takes only what is used).</summary>
     public static IReadOnlyList<int> NewSizes(GuestOS os, long freeBytes) => os == GuestOS.Android
         ? PhoneSizes.Where(size => size * 1.2 * BytesPerGiB + 2e9 < freeBytes).ToList()
-        : DesktopSizes.Where(size => size >= (os == GuestOS.Windows ? Windows : Ubuntu).MinimumDiskGiB && Fits(size, VirtualDiskGiB, freeBytes)).ToList();
+        : os == GuestOS.IOS ? [IPhone.DefaultDiskGiB]
+        : DesktopSizes.Where(size => size >= LeastDisk(os) && Fits(size, os == GuestOS.MacOS ? MacOS.DefaultDiskGiB : VirtualDiskGiB, freeBytes)).ToList();
 
     /// <summary>The storage sizes a machine can be raised to, with the one it has.</summary>
     public static IReadOnlyList<int> RaisedSizes(GuestOS os, int current, long freeBytes) =>
-        (os == GuestOS.Android ? PhoneSizes : DesktopSizes).Where(size => size > current && Fits(size, current, freeBytes)).Prepend(current).ToList();
+        os == GuestOS.IOS ? [current] : (os == GuestOS.Android ? PhoneSizes : DesktopSizes).Where(size => size > current && Fits(size, current, freeBytes)).Prepend(current).ToList();
 
     /// <summary>Why a machine can't have that storage; null when it can. Storage only goes up.</summary>
     public static string? StorageRefusal(GuestOS os, int size, int current, long freeBytes)
     {
         if (size == current) return null;
-        var least = os == GuestOS.Android ? 6 : (os == GuestOS.Windows ? Windows : Ubuntu).MinimumDiskGiB;
-        if (size < least) return $"{(os == GuestOS.Android ? "An Android phone" : os == GuestOS.Windows ? "Windows 11" : "Ubuntu")} needs at least {least} GB.";
+        if (Apple.AppleFeatures.Refusal("storage", os) is { } fixedSize && os == GuestOS.IOS) return fixedSize;
+        var least = os == GuestOS.Android ? 6 : LeastDisk(os);
+        if (size < least) return $"{(os == GuestOS.Android ? "An Android phone" : os == GuestOS.Windows ? "Windows 11" : os == GuestOS.MacOS ? "macOS" : "Ubuntu")} needs at least {least} GB.";
         if (size < current) return $"Its storage can't go below {current} GB, the size it has. For less, make a new one.";
         return Fits(size, current, freeBytes) ? null : "This computer doesn't have enough free disk space for that.";
     }
@@ -147,9 +162,10 @@ public sealed class ResourcePlan
     /// </summary>
     public static int HostGiB(long hostMemoryBytes) => (int)((hostMemoryBytes + BytesPerGiB - 1) / BytesPerGiB);
 
-    /// <summary>What a machine may be given. A desktop: at least 4 GB, and this computer keeps 4 for itself. A phone: 2 to half.</summary>
+    /// <summary>What a machine may be given. A desktop: at least 4 GB, and this computer keeps 4 for itself. An Android phone: 2 to half. An iPhone: a desktop's, but at least 8.</summary>
     public static (int Least, int Most) MemoryRange(GuestOS os, long hostMemoryBytes) => os == GuestOS.Android
         ? (2, Math.Max(4, HostGiB(hostMemoryBytes) / 2))
+        : os == GuestOS.IOS ? (IPhone.MinimumMemoryGiB, Math.Max(IPhone.MinimumMemoryGiB, HostGiB(hostMemoryBytes) - 4))
         : (4, Math.Max(4, HostGiB(hostMemoryBytes) - 4));
 
     /// <summary>The sizes Settings offers, with the one it has now whatever that is.</summary>

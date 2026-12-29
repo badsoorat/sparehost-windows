@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Sparehost.Engine;
+using Sparehost.Engine.Apple;
 using Sparehost.Engine.Qemu;
 
 namespace Sparehost;
@@ -64,7 +65,7 @@ sealed class MachineSettings
 
     void AboutRows()
     {
-        var usual = Words.Usual(machine.Guest, machine.DeviceName);
+        var usual = Words.Unnamed(machine);
         var box = new TextBox { Text = Words.Title(machine), MinWidth = 220, MaxLength = 40, PlaceholderText = usual };
         var kept = box.Text;
         void Keep()
@@ -97,9 +98,11 @@ sealed class MachineSettings
     {
         var words = Words.Explain(name, machine.Guest);
         if (name == Switches.Microphone && services.Demo is null && !QemuHost.HasMicrophone) words = words.TrimEnd('.') + ". This computer has none connected.";
-        // Sound and what it hears are wired up when a machine starts.
-        return Running is null || name == Switches.Clipboard ? words : words.TrimEnd('.') + ". Applies the next time it starts.";
+        // Sound and what it hears are wired up when a machine starts. A macOS machine takes its camera at once.
+        return Running is null || name == Switches.Clipboard || (name == Switches.Camera && machine.Guest == GuestOS.MacOS) ? words : words.TrimEnd('.') + ". Applies the next time it starts.";
     }
+
+    IReadOnlyList<AppleFeature> Features => AppleFeatures.Of(machine.Guest, services.Host);
 
     void SharingRows()
     {
@@ -109,6 +112,13 @@ sealed class MachineSettings
             var (title, icon) = Words.Switch(name);
             var (row, show, _) = SettingRow.Switch(title, SharingWords(name), services.Switches.IsOn(machine, name), async on => await MachinePage.ApplySwitch(services, window, machine, name, on), icon);
             sharing[name] = (row, show);
+            Add(row);
+        }
+        // What the tool that runs it always does: shown as it is, with the reason why it can't be moved.
+        foreach (var feature in Features.Where(feature => feature.State == FeatureState.AlwaysOn))
+        {
+            var (row, _, toggle) = SettingRow.Switch(feature.Name, feature.Words, true, _ => { }, Words.Switch(feature.Name.ToLowerInvariant()).Icon);
+            toggle.IsEnabled = false;
             Add(row);
         }
     }
@@ -214,7 +224,9 @@ sealed class MachineSettings
         Caution(machine.MemoryGiB);
         Add(memory);
         numbers.AddRange([(NumberBox)cores.End!, (NumberBox)memory.End!]);
-        Add(StorageRow(plan.StorageGiB));
+        Add(machine.Guest == GuestOS.IOS
+            ? new SettingRow("Storage", Features.First(feature => feature.Name == "Storage").Words)   // not its number: a linked phone can have another
+            : StorageRow(plan.StorageGiB));
     }
 
     /// <summary>Storage can't be taken back, so a new number does nothing by itself: the button asks, and only a yes is kept.</summary>
@@ -224,7 +236,7 @@ sealed class MachineSettings
         var box = Sizes.Box(range, has, machine.IsAndroid ? 2 : 16, v => wanted = v);
         var words = machine.IsAndroid
             ? "The most it can fill. It can be raised once, not lowered: Android can't give storage back."
-            : "The most it can fill. It can be raised, not lowered.";
+            : "The most it can fill. It can be raised, not lowered." + (machine.Guest == GuestOS.MacOS ? " macOS then needs three commands typed inside it." : "");
         AutomationProperties.SetName(box, "Storage");
         AutomationProperties.SetHelpText(box, words);
         var enlarge = Ui.Button("Enlarge…", async () =>

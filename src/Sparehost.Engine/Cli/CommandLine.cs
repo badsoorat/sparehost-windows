@@ -71,6 +71,7 @@ public static class CommandLine
                 case "settings": await SettingsAsync(words); return 0;
                 case "set": await SetAsync(words); return 0;
                 case "action": await ActionAsync(words); return 0;
+                case "ask": await AskAsync(words); return 0;
                 case "updates": await UpdatesAsync(words); return 0;
                 case "adb": return await AdbAsync(words);
                 case "doctor" when OperatingSystem.IsWindows(): Doctor(words); return 0;
@@ -89,6 +90,9 @@ public static class CommandLine
 
         // MARK: Machines
 
+        /// <summary>False for an iPhone that another tool made: only that tool knows its size.</summary>
+        bool KnowsStorage(Machine machine) => machine.Guest != GuestOS.IOS || Apple.IPhoneKind.KnowsStorage(store, machine);
+
         void List(string[] words)
         {
             _ = new Arguments(words);
@@ -97,6 +101,9 @@ public static class CommandLine
             {
                 var entry = JsonSerializer.SerializeToNode(machine, EngineJson.Options)!.AsObject();
                 entry["os"] = machine.Guest.Word();
+                if (!KnowsStorage(machine)) entry.Remove("diskGiB");
+                // machine.json says "installed" once the machine is made; Apple's installer comes after that.
+                if (machine.Guest == GuestOS.MacOS && Apple.MacKind.IsInstallPending(store, machine.Name)) entry["installed"] = false;
                 entry["spaceUsedBytes"] = DiskSpace.Used(store.Directory(machine.Name));
                 list.Add(new JsonObject(entry.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone()))));
             }
@@ -126,6 +133,8 @@ public static class CommandLine
             var request = CreateArguments.Parse(words, Host.Info);
             var kind = seams.Kinds(request.Os);
             if (kind.Unavailable(Host.Info) is { } why) throw new Failure(why);
+            // Apple's systems on a PC are the person's own decision, made once in the app.
+            if (request.Os is GuestOS.MacOS or GuestOS.IOS && !Apple.AppleNotice.IsAgreed(store)) throw new Failure(Apple.AppleNotice.NotAgreed);
             store.Prepare();
             using var setup = FileLock.Take(store.SetupLock(request.Name));
             var folder = store.Directory(request.Name);
@@ -229,7 +238,7 @@ public static class CommandLine
                 do
                 {
                     // A phone's first start without a graphics chip can take over ten minutes.
-                    if (limit.Elapsed > TimeSpan.FromMinutes(machine.IsAndroid ? 15 : 5)) throw new Failure("Timed out waiting for it to start");
+                    if (limit.Elapsed > TimeSpan.FromMinutes(machine.IsPhone ? 15 : 5)) throw new Failure("Timed out waiting for it to start");
                     values = await Mailbox.AskAsync(Path.Combine(folder, "host-control"), "status", null, TimeSpan.FromSeconds(60), () => !owner.HasExited);
                     if (values.GetValueOrDefault("state") != "running") await Task.Delay(200);
                 }
@@ -302,6 +311,15 @@ public static class CommandLine
             var answer = await AskOwnerAsync(name, "stop", new() { ["force"] = force ? "true" : "false" }, 30);
             // "stopped" is said once it can be started again.
             for (var i = 0; force && i < 50 && store.IsRunning(name); i++) await Task.Delay(100);
+            // Another program shuts these down and can fail at it, minutes later: that is this command's failure. It waits a little longer than that program may take.
+            GuestOS? guest = null;
+            try { guest = store.Load(name).Guest; }
+            catch (Exception e) when (e is System.Text.Json.JsonException or IOException or UnauthorizedAccessException or Failure) { }   // a file that broke since it started: only asked, as before
+            if (!force && guest is GuestOS.MacOS or GuestOS.IOS)
+            {
+                await MachineHost.ShutDownElsewhereAsync(store, name, canRefuse: true, TimeSpan.FromMinutes(6));
+                if (!store.IsRunning(name)) answer = new Dictionary<string, string> { ["state"] = "stopped" };
+            }
             Print(answer);
         }
 
@@ -326,7 +344,8 @@ public static class CommandLine
             var machine = Find(name);
             var running = store.IsRunning(name);
             all["name"] = name; all["title"] = machine.Title; all["running"] = running ? "true" : "false";
-            all["memory"] = $"{machine.MemoryGiB} GB"; all["cores"] = machine.Cpu.ToString(); all["disk"] = $"up to {machine.DiskGiB} GB"; all["os"] = machine.Guest.Word();
+            all["memory"] = $"{machine.MemoryGiB} GB"; all["cores"] = machine.Cpu.ToString(); all["os"] = machine.Guest.Word();
+            if (KnowsStorage(machine)) all["disk"] = $"up to {machine.DiskGiB} GB";
             var settings = SettingsCatalog.Of(machine.Guest);
             foreach (var setting in settings) if (MachineSettings.Current(machine, setting, Host.Switches) is { } value) all[setting.Name] = value;
             var inside = settings.Where(setting => setting.Kind == SettingKind.Guest).ToList();
@@ -517,6 +536,23 @@ public static class CommandLine
             Print(values);
         }
 
+        /// <summary>
+        /// `ask NAME ACTION`: a question only one kind of machine knows, such as a macOS machine's finish-install. Only for those
+        /// machines: what the others are asked this way has commands of its own.
+        /// </summary>
+        async Task AskAsync(string[] words)
+        {
+            var given = new Arguments(words);
+            if (given.Plain.Count != 2) throw new Failure("Usage: sparehost ask NAME ACTION (a macOS machine knows finish-install)");
+            var (name, action) = (given.Plain[0], given.Plain[1]);
+            var machine = Find(name);
+            if (machine.Guest is not (GuestOS.MacOS or GuestOS.IOS)) throw new Failure($"“{name}” has nothing to ask. sparehost settings {name} lists what can be changed.");
+            if (!store.IsRunning(name)) { Print(await Kinds.AskWhileOffAsync(seams.Kinds(machine.Guest), machine, Host, action)); return; }
+            // These are the mailbox's own words, and have commands of their own.
+            if (action is "stop" or "set" or "drive" or "companion") throw new Failure($"“{name}” can't be asked “{action}”. Run sparehost help.");
+            Print(await AskOwnerAsync(name, action, seconds: 60));
+        }
+
         /// <summary>`adb NAME` says where adb is and what this phone is called; with more words it runs adb on it.</summary>
         async Task<int> AdbAsync(string[] words)
         {
@@ -536,10 +572,11 @@ public static class CommandLine
 
     static string HelpOnWindows => Help.Replace("\n    updates [--check]           Version and update settings; --check looks for a newer version now",
         "\n    updates [--check]           Version and update settings; --check looks for a newer version now (while the app is open)"
-        + "\n    doctor                      What this computer needs to run virtual machines well, as JSON");
+        + "\n    doctor                      What this computer needs to run virtual machines well, as JSON")
+        .Replace("Use a phone you made with vphone-linux (its name there, or its folder)", "Use a phone you made with vphone-windows (its name there, or its folder);\n                                        with --device iPhone17,3 instead of --phone, the tool makes a new one");
 
     internal const string Help = """
-        sparehost (Sparehost) — separate Ubuntu and Windows desktops, and Android phones, for computer-use agents
+        sparehost (Sparehost) — separate Ubuntu, Windows and macOS desktops, and Android and iPhone phones, for computer-use agents
 
             sparehost                   Opens the app
 
@@ -555,12 +592,23 @@ public static class CommandLine
                                         the disc is Microsoft's, from their Windows 11 download page
               [--display-name NAME --cpus 4 --memory 8 --disk 64 --width 1440 --height 900 --offline]
               [--keep-installer]        Keep the downloaded disc for the next one
+            create NAME --macos [--version tahoe]
+                                        Make a macOS machine with reims-ctl, which you install yourself (tahoe, sequoia or
+                                        sonoma). A person then goes through Apple's installer in reims-ctl's own window
+              [--display-name NAME --cpus 4 --memory 8 --disk 128]
+            create NAME --ios --phone PHONE
+                                        Use a phone you made with vphone-linux (its name there, or its folder)
+              [--display-name NAME --cpus 8 --memory 8]
+                                        macOS and iPhone: experimental, never started on a real PC. They need an Intel or AMD
+                                        processor, and a person agrees to Apple's notice in the app first
             start [NAME] [--window]     Start in the background, or in the app if it is open (--window shows it there)
             status [NAME]               Whether it is on
             stop [NAME] [--force]       Request guest shutdown (or immediately power off)
-            ls                          List VMs as JSON, each with its os (windows, android, ubuntu)
+            ls                          List VMs as JSON, each with its os (windows, android, ubuntu, macos, ios)
             adb NAME [ARGUMENTS…]       A running Android phone's adb path and device id as JSON;
                                         with arguments, runs adb on it (adb NAME shell input tap 10 20)
+
+            ask NAME finish-install     A macOS machine: Apple's installer is done, take it out
 
             action [NAME] status
             action [NAME] screenshot [--output PATH]
@@ -571,10 +619,12 @@ public static class CommandLine
             action [NAME] key ctrl+alt+t   (super alone opens Activities; Windows: win, win+r, ctrl+alt+delete;
                                         Android: home, back, recents, lock)
             action [NAME] scroll --dy -300 [--dx 0 --x 640 --y 400]
+                                        Not for macOS and iPhone: their screens are in their tools' own windows
 
             settings [NAME]             Sparehost's settings, or one virtual machine's, as JSON
             set NAME SETTING on|off     An Ubuntu or Windows machine has clipboard, sound, microphone, passwordless and awake
                                         An Android phone has clipboard (text), sound, microphone and camera
+                                        A macOS machine has sound, microphone and camera. An iPhone has clipboard (text)
                                         The clipboard is shared while the machine is open in Sparehost's window
             set NAME memory GB          Its memory, such as 8; applies the next time it starts
             set NAME storage GB         Its storage, such as 96: only up, and its files stay. Applies the next time it starts
@@ -582,7 +632,6 @@ public static class CommandLine
                                         check-updates, install-updates
             updates [--check]           Version and update settings; --check looks for a newer version now
 
-        macOS, iPhone and iPad machines need a Mac: use Sparehost for Mac for these.
         Actions go straight to the virtual machine; nothing needs to be installed inside it.
         SPAREHOST_HOME overrides the host data directory.
         """;

@@ -4,12 +4,14 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Sparehost.Engine;
+using Sparehost.Engine.Apple;
 
 namespace Sparehost;
 
 /// <summary>
 /// A machine's tab: a bar with its switches and actions, and under it its screen while it runs, a ring while it starts, and a
-/// page with Start while it is off.
+/// page with Start while it is off. A macOS or iPhone machine has no screen here: its page says whose window it is in, and what
+/// is left to do.
 /// </summary>
 public sealed class MachinePage : UserControl
 {
@@ -29,6 +31,8 @@ public sealed class MachinePage : UserControl
     readonly ContentControl wayOut = new() { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0), IsTabStop = false };
     readonly TextBlock offTitle = Ui.Text("", "TitleTextBlockStyle"), offText = Ui.Text("", "SecondaryTextStyle"), startingTitle = Ui.Text("", "SubtitleTextBlockStyle"), startingText = Ui.Text("", "SecondaryTextStyle");
     readonly Button start;
+    readonly StackPanel? ends;
+    readonly ToDoList? toDo;
     readonly Border? phoneBar;
     readonly Dictionary<string, AppBarToggleButton> switches = [];
     readonly AppBarButton fullScreen, menuStart, menuKeys, menuShot, menuShutDown, menuRestart, menuTurnOff;
@@ -59,11 +63,11 @@ public sealed class MachinePage : UserControl
             bar.PrimaryCommands.Add(button);
             switches[name] = button;
         }
-        if (switches.Count > 0) bar.PrimaryCommands.Add(new AppBarSeparator());
+        if (switches.Count > 0 && HasScreen) bar.PrimaryCommands.Add(new AppBarSeparator());
         fullScreen = Command("Full screen", "\uE740", window.ToggleFullScreen);
         fullScreen.KeyboardAcceleratorTextOverride = "F11";
         fullScreen.AccessKey = "F";
-        bar.PrimaryCommands.Add(fullScreen);
+        if (HasScreen) bar.PrimaryCommands.Add(fullScreen);
 
         menuStart = Command("Start", "\uE768", Start);
         menuKeys = new AppBarButton { Label = "Send keys", Icon = new FontIcon { Glyph = "\uE765" }, Flyout = KeysMenu() };
@@ -76,9 +80,10 @@ public sealed class MachinePage : UserControl
         menuRestart = Command("Restart…", "\uE72C", () => window.Restart(Machine.Name));
         menuTurnOff = Command("Turn off…", "\uE7E8", () => window.TurnOff(Machine.Name));
         bar.SecondaryCommands.Add(menuStart);
-        if (!Machine.IsPhone) { bar.SecondaryCommands.Add(menuKeys); bar.SecondaryCommands.Add(menuWindowsKeys); }
-        bar.SecondaryCommands.Add(menuShot);
-        bar.SecondaryCommands.Add(new AppBarSeparator());
+        if (HasScreen && !Machine.IsPhone) { bar.SecondaryCommands.Add(menuKeys); bar.SecondaryCommands.Add(menuWindowsKeys); }
+        if (HasScreen) bar.SecondaryCommands.Add(menuShot);
+        // Without a screen, only Start can stand above these, and it goes away while they are here.
+        if (HasScreen) bar.SecondaryCommands.Add(new AppBarSeparator());
         bar.SecondaryCommands.Add(menuShutDown);
         bar.SecondaryCommands.Add(menuRestart);
         bar.SecondaryCommands.Add(menuTurnOff);
@@ -96,20 +101,31 @@ public sealed class MachinePage : UserControl
         start.HorizontalAlignment = HorizontalAlignment.Center;
         start.Margin = new Thickness(0, 12, 0, 0);
         off = Middle(offPicture, offTitle, offText, wayOut, start);
+        if (!HasScreen)
+        {
+            // The same page while it is on: its buttons take Start's place, and the steps stand under them.
+            ends = Ui.Row(8, Ui.Button("Shut down…", () => window.ShutDown(Machine.Name)), Ui.Button("Turn off…", () => window.TurnOff(Machine.Name)));
+            ends.HorizontalAlignment = HorizontalAlignment.Center;
+            ends.Margin = new Thickness(0, 12, 0, 0);
+            toDo = new ToDoList(FinishInstall);
+            off.Children.Add(ends);
+            off.Children.Add(toDo.Widget);
+            off.MaxWidth = 640;
+        }
         var ring = new ProgressRing { IsActive = true, Width = 40, Height = 40, Margin = new Thickness(0, 0, 0, 12) };
         AutomationProperties.SetName(ring, "Working");
         starting = Middle(ring, startingTitle, startingText);
 
         screen.Visibility = Visibility.Collapsed;
-        if (Machine.IsPhone) screen.Margin = new Thickness(12);
+        if (Machine.IsAndroid) screen.Margin = new Thickness(12);
         body = new Grid();
-        body.Children.Add(off);
+        body.Children.Add(HasScreen ? off : new ScrollViewer { Content = Ui.Wide(off) });
         body.Children.Add(starting);
         body.Children.Add(screen);
         barPlace = new Grid();
         barPlace.Children.Add(bar);
         root = Ui.Rows("auto,auto,*,auto", barPlace, slow, body);
-        if (Machine.IsPhone)
+        if (Machine.IsAndroid)
         {
             var keys = Ui.Row(4);
             keys.HorizontalAlignment = HorizontalAlignment.Center;
@@ -137,6 +153,8 @@ public sealed class MachinePage : UserControl
     }
 
     public Machine Machine => entry.Machine;
+    /// <summary>False when the machine shows in another program's window.</summary>
+    public bool HasScreen => !Words.HasOwnWindow(Machine.Guest);
     /// <summary>What F6 goes through.</summary>
     public IReadOnlyList<UIElement> Parts => [barPlace, body];
 
@@ -253,11 +271,21 @@ public sealed class MachinePage : UserControl
         start.Content = problem is null ? "Start" : "Try again";
         ShowWayOut();
         offText.Text = problem ?? (entry.State == EntryState.RunningElsewhere ? "It was started from the command line. Shut it down to start it here."
-            : canStart ? $"{(Words.Version(Machine) == Words.Title(Machine) ? "" : Words.Version(Machine) + "\n")}{Machine.Cpu} cores, {Machine.MemoryGiB} GB memory, {Machine.DiskGiB} GB storage" : Words.State(entry));
+            : canStart ? $"{(Words.Version(Machine) == Words.Title(Machine) ? "" : Words.Version(Machine) + "\n")}{Machine.Cpu} cores, {Machine.MemoryGiB} GB memory{(Machine.Guest == GuestOS.IOS ? "" : $", {Machine.DiskGiB} GB storage")}" : Words.State(entry));
         startingTitle.Text = entry.State == EntryState.Stopping ? $"Shutting down “{Words.Title(Machine)}”" : $"Starting “{Words.Title(Machine)}”";
-        startingText.Text = entry.State == EntryState.Stopping ? "" : Machine.IsPhone ? "The phone's screen appears here" : "Its screen appears here";
+        startingText.Text = entry.State == EntryState.Stopping ? "" : !HasScreen ? $"It opens in {Words.Tool(Machine.Guest)}'s own window" : Machine.IsPhone ? "The phone's screen appears here" : "Its screen appears here";
 
-        var busy = !picture && entry.State is (EntryState.Starting or EntryState.Running or EntryState.Stopping);
+        var away = !HasScreen && entry.State == EntryState.Running;   // on, in the tool's own window
+        if (!HasScreen)
+        {
+            if (away) offText.Text = $"{Words.State(entry)}\n{AppleWords.OwnWindow(Words.Tool(Machine.Guest))}";
+            offText.Text += "\n" + AppleWords.Experimental;
+            startingText.Text = $"{startingText.Text}\n{AppleWords.Experimental}".TrimStart('\n');
+            ends!.Show(away);
+            toDo!.Show(services.Apple.ToDo(Machine, running), services.Apple.InstallPending(Machine));
+        }
+
+        var busy = !picture && !away && entry.State is (EntryState.Starting or EntryState.Running or EntryState.Stopping);
         screen.Show(picture);
         starting.Show(busy);
         off.Show(!picture && !busy);
@@ -266,13 +294,30 @@ public sealed class MachinePage : UserControl
         if (picture && wantsKeyboard && shown) { wantsKeyboard = false; Ui.PostLast(TakeKeyboard); }
     }
 
+    /// <summary>The tool takes the installer out, and this can't be put back from here: so it asks first.</summary>
+    async void FinishInstall()
+    {
+        var tool = Words.Tool(Machine.Guest);
+        var ask = Ui.Question("Is macOS installed?", $"{tool} then takes Apple's installer out of “{Words.Title(Machine)}”. Do this only after you have seen the macOS desktop.", "macOS is installed", risky: true);
+        toDo!.Busy = true;   // from here on: a second click would ask again
+        try
+        {
+            if (!await Ui.AskAsync(root, ask)) return;
+            window.Tell(InfoBarSeverity.Success, "macOS is installed", $"{tool} says: {await services.Apple.FinishInstallAsync(Machine.Name)}");
+        }
+        catch (Exception error) { window.ShowError(error); }
+        finally { toDo.Busy = false; ShowState(); }
+    }
+
     /// <summary>The finding whose button is offered here.</summary>
     string? missing;
 
     /// <summary>It didn't start because something is missing on this computer: the button that puts it right comes first, and trying again second.</summary>
     void ShowWayOut()
     {
-        var finding = problem is null ? null : services.Ready.Trouble.FirstOrDefault(finding => finding.Fix is not null) ?? services.Ready.Trouble.FirstOrDefault(finding => HomePage.Help(finding) is not null);
+        // An iPhone's tool needs none of these, and macOS's brings its own QEMU: a button for those would put nothing right.
+        var trouble = services.Ready.Trouble.Where(finding => HasScreen || Machine.Guest == GuestOS.MacOS && finding.Id is not ("qemu" or "android")).ToList();
+        var finding = problem is null ? null : trouble.Find(finding => finding.Fix is not null) ?? trouble.Find(finding => HomePage.Help(finding) is not null);
         if (finding?.Fix is not null) missing = finding.Id;
         wayOut.Show(finding is not null);
         start.Style = Ui.Style(finding?.Fix is null ? "AccentButtonStyle" : "DefaultButtonStyle");
@@ -353,5 +398,44 @@ public sealed class MachinePage : UserControl
             window.ScreenshotSaved(path);
         }
         catch (Exception error) { window.ShowError(error); }
+    }
+}
+
+/// <summary>What the person has to do inside macOS, line by line, and the button for when Apple's installer is done.</summary>
+sealed class ToDoList
+{
+    readonly StackPanel lines = new() { Spacing = 4 };
+    readonly Button done;
+    IReadOnlyList<string> shown = [];
+
+    public ToDoList(Action finished)
+    {
+        done = Ui.Button("macOS is installed", finished);
+        var title = Ui.Text("To do in macOS", "BodyStrongTextBlockStyle");
+        AutomationProperties.SetHeadingLevel(title, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        Widget = Ui.Column(8, Ui.Columns("*,auto", title, done), lines);
+        Widget.Margin = new Thickness(0, 24, 0, 0);
+        Widget.Show(false);
+    }
+
+    public StackPanel Widget { get; }
+    public bool Busy { set => done.IsEnabled = !value; }
+
+    public void Show(IReadOnlyList<string> now, bool pending)
+    {
+        done.Show(pending);
+        Widget.Show(now.Count > 0);
+        if (shown.SequenceEqual(now)) return;
+        shown = now;
+        lines.Children.Clear();
+        foreach (var line in now)
+        {
+            var text = Ui.Text(line);
+            text.IsTextSelectionEnabled = true;   // some of them are commands
+            var card = new Grid { Style = Ui.Style("SettingCardStyle"), MinHeight = 0 };
+            card.Children.Add(text);
+            lines.Children.Add(card);
+        }
     }
 }

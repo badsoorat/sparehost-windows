@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
+using Sparehost.Engine.Apple;
 
 namespace Sparehost.Engine;
 
@@ -41,7 +42,7 @@ public sealed class SetupJob : ISetupJob
         progress = new SetupProgress(request);
         Placeholder = new Machine
         {
-            Name = request.Name, DisplayName = request.DisplayName, Os = request.Os, OsVersion = request.Version, DeviceName = request.Device,
+            Name = request.Name, DisplayName = request.DisplayName, Os = request.Os, OsVersion = request.Version, DeviceName = request.LinkedPhone() is null ? request.Device : null,
             Device = request.Device?.ToLowerInvariant().Replace(' ', '_'), Cpu = request.Cpus ?? 0, MemoryGiB = request.MemoryGiB ?? 0, DiskGiB = request.DiskGiB ?? 0,
         };
     }
