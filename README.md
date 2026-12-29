@@ -44,6 +44,8 @@ and tested in parts, and nothing here has run on a real PC yet: see "[What was t
 
 ## Install
 
+There is no release yet (see the top of this page), so the download link below shows nothing until 0.1.0 is released.
+
 1. Download the Setup file for your processor from the
    [latest release](https://github.com/badsoorat/sparehost-windows/releases/latest):
    `Sparehost.App-win-x64-Setup.exe` for Intel and AMD, `Sparehost.App-win-arm64-Setup.exe` for Arm.
@@ -77,6 +79,8 @@ Answers are JSON, so scripts and AI agents can read them. `sparehost help` lists
 the Mac and on Ubuntu.
 
 ## Updates
+
+This is how updates work once there are releases; none has come from this repository yet.
 
 Sparehost looks at this repository's releases once a day, downloads a newer version quietly, and installs it when you
 quit. It never starts itself again, and it waits while a machine is on or being made. Both switches are in Settings, and
@@ -112,7 +116,7 @@ For your first install, compare its checksum with `checksums.txt`.
 ## What was tested
 
 Tested by the maker in one place: a Windows 11 Pro **Arm** computer that is itself a virtual machine. Windows Hypervisor
-Platform can't work there. QEMU can imitate a processor in software instead, very slowly, and that is how the one Ubuntu
+Platform is off there and may not work inside a virtual machine; it was never turned on. QEMU can imitate a processor in software instead, very slowly, and that is how the one Ubuntu
 machine ran. No one has tried Sparehost on a real PC yet.
 
 | | On that Arm virtual machine | On a real PC |
@@ -138,7 +142,7 @@ machine ran. No one has tried Sparehost on a real PC yet.
 | Ubuntu 24.04 machine, or any Ubuntu machine for Intel and AMD | Never made or run. For Intel and AMD, only the firmware's first screen started and took keys | |
 | Windows 11 machine | Never made or run. Only the firmware's first screen started and took keys | |
 | Android phone | Never run: Google has no emulator for Arm Windows | |
-| Sound | Ubuntu started with it on. Nobody listened to it | |
+| Sound | The machine started with it on, and was turned off before Ubuntu's desktop came up. Nobody listened to it | |
 | Shared clipboard, microphone, webcam | Never tried with a machine | |
 
 `scripts/prove-on-pc.ps1` tries the empty column on a real PC. It asks before each change and writes a report.
