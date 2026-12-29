@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Sparehost</RootNamespace>
+    <AssemblyName>Sparehost</AssemblyName>
+    <!-- The version, product and company are in Directory.Build.props, shared with the engine and the command. -->
+    <AssemblyTitle>Sparehost</AssemblyTitle>
+    <!-- Updates must be signed with this key. Another one is only for trying updates out: build-setup.ps1 -TestKey. -->
+    <AssemblyTitle Condition="'$(UpdateKey)' != ''">Sparehost TESTKEY</AssemblyTitle>
+    <UpdateKey Condition="'$(UpdateKey)' == ''">$(MSBuildProjectDirectory)/../../packaging/update-key.pem</UpdateKey>
+    <Description>Virtual machines in tabs</Description>
+    <Copyright>MIT License</Copyright>
+    <ApplicationIcon>Assets/Sparehost.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <Platforms>x64;ARM64</Platforms>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the window part of the Windows App SDK. The whole of it (Microsoft.WindowsAppSDK) adds AI libraries: 78 MB more. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <!-- Checks the updates' Ed25519 signatures, which .NET can't. -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(UpdateKey)" LogicalName="update-key.pem" Link="update-key.pem" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sparehost.Engine/Sparehost.Engine.csproj" />
+  </ItemGroup>
+</Project>

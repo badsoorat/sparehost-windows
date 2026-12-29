@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Sparehost.Engine/Sparehost.Engine.csproj" />
+    <Project Path="src/Sparehost.Cli/Sparehost.Cli.csproj" />
+    <Project Path="src/Sparehost/Sparehost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Sparehost.Engine.Tests/Sparehost.Engine.Tests.csproj" />
+  </Folder>
+</Solution>

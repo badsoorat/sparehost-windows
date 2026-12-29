@@ -1,0 +1,8 @@
+bin/
+obj/
+dist/
+.tools/
+*.user
+.vs/
+# Notes between the people who build it; never published.
+NOTES-FOR-LEAD.md

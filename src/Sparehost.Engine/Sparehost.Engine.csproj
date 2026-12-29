@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Sparehost.Engine</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sparehost.Engine.Tests" />
+  </ItemGroup>
+  <!-- The line to Google's Android Emulator. Grpc.Tools only turns the .proto file into C# while building. -->
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.37.1" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.84.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
+    <Protobuf Include="Android/Protos/emulator_controller.proto" ProtoRoot="Android/Protos" GrpcServices="Client" Access="Internal" />
+  </ItemGroup>
+</Project>

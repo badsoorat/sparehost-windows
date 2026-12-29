@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>0.1.0</Version>
+    <Company>Sparehost</Company>
+    <Product>Sparehost</Product>
+  </PropertyGroup>
+  <!-- The engine and its tests are plain .NET, the same code as Sparehost for Ubuntu. The app sets its own Windows target. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'Sparehost'">
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

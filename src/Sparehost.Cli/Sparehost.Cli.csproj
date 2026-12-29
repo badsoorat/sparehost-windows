@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The command `sparehost` for a terminal. It ships beside Sparehost.exe, renamed to sparehost.com, so that typing
+       `sparehost` runs this one: Windows looks for .com before .exe. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>sparehost-cli</AssemblyName>
+    <RootNamespace>Sparehost.Cli</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Sparehost.Engine/Sparehost.Engine.csproj" />
+  </ItemGroup>
+</Project>
